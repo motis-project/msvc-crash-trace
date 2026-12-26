@@ -1,0 +1,34 @@
+name: msvc-crash-trace
+description: >-
+  Runs a command on Windows. If it fails, runs it again under cdb and prints the stack where the
+  process crashed or exited. Exit code of the first run is kept.
+inputs:
+  run:
+    description: Command to run, e.g. .\build\osr-test.exe
+    required: true
+  commands:
+    description: Extra cdb commands run at the stop, after the stack, e.g. .frame 0x12; dx -r1 *this
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - shell: pwsh
+      env:
+        CRASH_TRACE_RUN: ${{ inputs.run }}
+        CRASH_TRACE_COMMANDS: ${{ inputs.commands }}
+      run: |
+        & ([scriptblock]::Create($env:CRASH_TRACE_RUN))
+        $code = $LASTEXITCODE
+        if ($code -ne 0) {
+          $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
+          if (Test-Path $cdb) {
+            $extra = if ($env:CRASH_TRACE_COMMANDS) { "$env:CRASH_TRACE_COMMANDS; " } else { '' }
+            Write-Host "::group::exit code $code, stack (re-run under cdb)"
+            & ([scriptblock]::Create("& '$cdb' -lines -hd -G -c '!htrace -enable; bu ntdll!RtlExitUserProcess; g; .ecxr; kPn 60; ${extra}!gle; !htrace 0 0n64; q' $env:CRASH_TRACE_RUN"))
+            Write-Host "::endgroup::"
+          } else {
+            Write-Host "::warning::exit code $code, cdb not found at $cdb"
+          }
+        }
+        exit $code
